@@ -1,3 +1,32 @@
 language: java
 jdk:
   - openjdk8
+
+# Sealed build: the Gradle 9.1.0 wrapper needs JVM 17+ and prov has a java25 source set,
+# so the build runs on Temurin 25 (as upstream's ci/test.sh does with openjdk_25).
+# The suite is split into legs that fit Travis's 50-minute job limit on a 2-core VM.
+dist: jammy
+
+env:
+  jobs:
+    - SEAL_GRADLE_TASKS=":util:jar :util:test :pkix:test"
+    - SEAL_GRADLE_TASKS=":core:test -PexcludeTests=org.bouncycastle.pqc.*"
+    - SEAL_GRADLE_TASKS=":core:test --tests org.bouncycastle.pqc.*"
+    - SEAL_GRADLE_TASKS=":prov:test"
+
+before_install:
+  - mkdir -p $HOME/jdk25
+  - curl -fsSL https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.1%2B8/OpenJDK25U-jdk_x64_linux_hotspot_25.0.1_8.tar.gz | tar -xz -C $HOME/jdk25 --strip-components=1
+  - export JAVA_HOME=$HOME/jdk25
+  - export PATH=$JAVA_HOME/bin:$PATH
+  - java -version
+  - curl -fsSL https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv83 | tar -xz -C $TRAVIS_BUILD_DIR/..
+  - mv $TRAVIS_BUILD_DIR/../bc-test-data-r1rv83 $TRAVIS_BUILD_DIR/../bc-test-data
+
+install: skip
+
+script:
+  - (while true; do echo "keepalive $(date -u +%T)"; sleep 300; done) &
+  - bash -c 'set -o pipefail; ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle --continue $SEAL_GRADLE_TASKS 2>&1 | tee $HOME/gradle.log'
+  - grep "SKIPPED$" $HOME/gradle.log || echo "No skipped tests."
+  - grep "TEST SUMMARY" $HOME/gradle.log

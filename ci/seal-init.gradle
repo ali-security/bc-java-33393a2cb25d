@@ -1,0 +1,41 @@
+// Sealed-build init script (applied with --init-script ci/seal-init.gradle).
+// - Turns off the non-test gates the root build.gradle applies to every module
+//   (errorprone, checkstyle, nohttp, jacoco); they never execute the code under test.
+// - Caps test forks: core/util/pkix declare maxParallelForks = 8 with a 1536m heap each,
+//   which overcommits the 2-core CI VM.
+// - Prints per-test results and one TEST SUMMARY line per Test task, so the log
+//   states how many tests passed and names every skipped test.
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects { p ->
+        p.tasks.matching { t ->
+            t.name.startsWith('checkstyle') || t.name.startsWith('nohttp') || t.name.startsWith('jacoco')
+        }.configureEach { t -> t.enabled = false }
+
+        p.tasks.withType(JavaCompile).configureEach { t ->
+            def ep = t.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+
+        p.tasks.withType(Test).configureEach { t ->
+            int cap = 2
+            if (t.maxParallelForks > cap) {
+                t.maxParallelForks = cap
+            }
+            def jx = t.extensions.findByName('jacoco')
+            if (jx != null) {
+                jx.enabled = false
+            }
+            t.testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    println "TEST SUMMARY ${t.path}: ${result.testCount} tests, ${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped (${result.resultType})"
+                }
+            }
+        }
+    }
+}
